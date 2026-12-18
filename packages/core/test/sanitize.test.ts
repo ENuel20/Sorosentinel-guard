@@ -40,9 +40,48 @@ describe("sanitizeUntrusted", () => {
     expect(sanitizeUntrusted("x".repeat(MAX_DISPLAY_LENGTH))).toBe("x".repeat(MAX_DISPLAY_LENGTH));
   });
 
+  const hasLoneSurrogate = (s: string) => /[\uD800-\uDFFF]/.test(s.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, ""));
+
   it("counts code points, so astral characters are never split", () => {
     const out = sanitizeUntrusted("😀".repeat(MAX_DISPLAY_LENGTH + 5));
+    expect([...out]).toHaveLength(MAX_DISPLAY_LENGTH);
+    expect(out.endsWith("…")).toBe(true);
     expect([...out].slice(0, -1).every((c) => c === "😀")).toBe(true);
+    expect(hasLoneSurrogate(out)).toBe(false);
+  });
+
+  it("truncates mixed ASCII and surrogate pairs at the exact boundary without lone surrogates", () => {
+    // Exactly MAX_DISPLAY_LENGTH code points ending with a surrogate pair: kept intact.
+    const exact = "a".repeat(MAX_DISPLAY_LENGTH - 1) + "🚀";
+    const exactOut = sanitizeUntrusted(exact);
+    expect(exactOut).toBe(exact);
+    expect([...exactOut]).toHaveLength(MAX_DISPLAY_LENGTH);
+    expect(hasLoneSurrogate(exactOut)).toBe(false);
+
+    // Surrogate pair lands on the last kept slot (index MAX_DISPLAY_LENGTH - 2).
+    const beforeCut = "a".repeat(MAX_DISPLAY_LENGTH - 2) + "🚀" + "bc";
+    const beforeCutOut = sanitizeUntrusted(beforeCut);
+    expect([...beforeCutOut]).toHaveLength(MAX_DISPLAY_LENGTH);
+    expect(beforeCutOut).toBe("a".repeat(MAX_DISPLAY_LENGTH - 2) + "🚀…");
+    expect(hasLoneSurrogate(beforeCutOut)).toBe(false);
+
+    // Surrogate pair lands on the cut slot itself (index MAX_DISPLAY_LENGTH - 1).
+    const onCut = "a".repeat(MAX_DISPLAY_LENGTH - 1) + "🚀" + "x";
+    const onCutOut = sanitizeUntrusted(onCut);
+    expect([...onCutOut]).toHaveLength(MAX_DISPLAY_LENGTH);
+    expect(onCutOut).toBe("a".repeat(MAX_DISPLAY_LENGTH - 1) + "…");
+    expect(hasLoneSurrogate(onCutOut)).toBe(false);
+
+    // Long UTF-8 bytes and hex-encoded memos with 4-byte astral characters and unsafe chars.
+    const longMemo = ("🔐\u202e\u{20000}\u0000").repeat(MAX_DISPLAY_LENGTH);
+    const fromBytes = sanitizeUntrusted(new TextEncoder().encode(longMemo));
+    expect([...fromBytes]).toHaveLength(MAX_DISPLAY_LENGTH);
+    expect(fromBytes.endsWith("…")).toBe(true);
+    expect(hasLoneSurrogate(fromBytes)).toBe(false);
+
+    const fromHex = sanitizeHexBytes(hexOf(longMemo));
+    expect(fromHex).toBe(fromBytes);
+    expect(hasLoneSurrogate(fromHex)).toBe(false);
   });
 
   it("strips the full C0 (U+0000-U+001F) and C1 (U+0080-U+009F) control ranges", () => {

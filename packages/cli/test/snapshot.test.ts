@@ -237,4 +237,58 @@ describe("check --snapshot-url", () => {
     expect(r.code).toBe(EXIT.usage);
     expect(r.err).toContain("must be an https URL");
   });
+
+  it("exits 5 on bad signature and never falls back to an unverified check", async () => {
+    const tampered = signedSnapshot({ version: 4 });
+    tampered.signature = btoa(String.fromCharCode(...new Uint8Array(64).fill(1)));
+    const r = await run(["check", "--as-of", AS_OF, payment.xdr, ...pinned], {
+      fetch: async () => json(tampered),
+    });
+    expect(r.code).toBe(EXIT.config);
+    expect(r.out).toBe("");
+    expect(r.err).toContain("signature does not verify");
+  });
+
+  it("exits 5 on unpinned key mismatch", async () => {
+    const r = await run(["check", "--as-of", AS_OF, payment.xdr, "--snapshot-url", "https://example.com/s.json", "--pin", `other=${"a".repeat(64)}`], {
+      fetch: async () => json(signedSnapshot()),
+    });
+    expect(r.code).toBe(EXIT.config);
+    expect(r.out).toBe("");
+    expect(r.err).toContain("not pinned");
+  });
+
+  it("exits 5 on rollback below --min-version", async () => {
+    const r = await run(["check", "--as-of", AS_OF, payment.xdr, ...pinned, "--min-version", "5"], {
+      fetch: async () => json(signedSnapshot({ version: 3 })),
+    });
+    expect(r.code).toBe(EXIT.config);
+    expect(r.out).toBe("");
+    expect(r.err).toContain("lower than --min-version");
+  });
+
+  it("exits 5 on snapshot network mismatch", async () => {
+    const r = await run(["check", "--as-of", AS_OF, payment.xdr, ...pinned], {
+      fetch: async () => json(signedSnapshot({ network: "testnet" })),
+    });
+    expect(r.code).toBe(EXIT.config);
+    expect(r.out).toBe("");
+    expect(r.err).toContain("another network");
+  });
+
+  it("exits 5 on download timeout or network error", async () => {
+    const timedOut = await run(["check", "--as-of", AS_OF, "--timeout", "20", payment.xdr, ...pinned], {
+      fetch: () => new Promise<Response>(() => undefined),
+    });
+    expect(timedOut.code).toBe(EXIT.config);
+    expect(timedOut.out).toBe("");
+    expect(timedOut.err).toContain("timed out");
+
+    const offline = await run(["check", "--as-of", AS_OF, payment.xdr, ...pinned], {
+      fetch: () => Promise.reject(new Error("ECONNREFUSED")),
+    });
+    expect(offline.code).toBe(EXIT.config);
+    expect(offline.out).toBe("");
+    expect(offline.err).toContain("network error");
+  });
 });

@@ -267,7 +267,14 @@ async function loadSnapshot(io: Io, settings: Settings): Promise<CheckSnapshot |
   } else {
     return null;
   }
-  return { data, bytes, pins: snapshot.pins, minVersion: snapshot.minVersion, maxAge: snapshot.maxAge };
+  return {
+    data,
+    bytes,
+    pins: snapshot.pins,
+    minVersion: snapshot.minVersion,
+    maxAge: snapshot.maxAge,
+    strict: snapshot.url !== null,
+  };
 }
 
 /** Short, user-facing wording for each transport failure; the URL's origin never goes in the message. */

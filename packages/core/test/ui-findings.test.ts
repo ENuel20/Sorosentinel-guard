@@ -462,6 +462,54 @@ describe("keyboard and screen-reader accessible structure", () => {
     expect(text).toContain("Not checked NC-DECODE NC-SIMULATION NC-NETWORK-COVERAGE");
   });
 
+  it("renders a dedicated not-checked disclosure section listing every NC-* item on partial results", () => {
+    const allNotChecked = [
+      "NC-DECODE",
+      "NC-EXECUTION-TIME",
+      "NC-COUNTERPARTY-SIGNALS",
+      "NC-OPERATION-EFFECTS",
+      "NC-SIMULATION",
+      "NC-NETWORK-COVERAGE",
+      "NC-MEMO-REQUIRED",
+    ] as const;
+    const el = view(result({ status: "partial", findings: [], notChecked: [...allNotChecked] }));
+    expect(el.attrs).toContainEqual(["data-status", "partial"]);
+    expect(stub.textOf(el)).toContain("Status: Partial");
+
+    const notCheckedSection = el.children.find(
+      (child): child is StubElement =>
+        child.kind === "element" &&
+        child.tag === "section" &&
+        child.attrs.some(([k, v]) => k === "aria-label" && v === "Not checked"),
+    );
+    if (notCheckedSection === undefined) throw new Error("missing dedicated Not checked section");
+
+    const heading = first(notCheckedSection, "h3");
+    expect(heading !== undefined ? stub.textOf(heading) : "").toBe("Not checked");
+
+    const list = first(notCheckedSection, "ul");
+    if (list === undefined) throw new Error("missing Not checked list");
+    const items = list.children.map((li) => stub.textOf(li));
+    expect(items).toEqual([...allNotChecked]);
+
+    // Invariant #1 & #9: partial results with zero findings never imply safety.
+    const fullText = stub.textOf(el);
+    expect(fullText.toLowerCase()).not.toMatch(/\b(safe|clean|trusted|secure)\b/);
+    expect(findBlockedTerms(compileBlocklist(TERMS), fullText)).toEqual([]);
+  });
+
+  it("sanitizes a hostile overridden notChecked label while keeping all NC-* disclosures", () => {
+    const el = view(
+      result({ status: "partial", findings: [], notChecked: ["NC-SIMULATION", "NC-COUNTERPARTY-SIGNALS"] }),
+      { labels: { notChecked: `Not checked ${RLO}<script>alert(1)</script>` } },
+    );
+    const html = stub.serialize(el);
+    expect(html).not.toContain("<script>");
+    expect(html).not.toContain(RLO);
+    expect(stub.textOf(el)).toContain("NC-SIMULATION");
+    expect(stub.textOf(el)).toContain("NC-COUNTERPARTY-SIGNALS");
+  });
+
   it("shows operation_index even when the rule did not repeat it", () => {
     expect(stub.serialize(view(result({ findings: [finding({ operationIndex: 4, facts: {} })] })))).toContain(
       "<dt>operation_index</dt><dd>4</dd>",

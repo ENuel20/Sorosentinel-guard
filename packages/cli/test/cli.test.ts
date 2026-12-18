@@ -322,4 +322,69 @@ describe("output", () => {
     const r = await run(["check", "-f", "tx.json"], { files: { "tx.json": JSON.stringify(fixture("tx/hostile", "memo_required_destination")) } });
     expect(r.out).not.toMatch(/[\u0000-\u0008\u000B-\u001A‪-‮⁦-⁩]/);
   });
+
+  it("--json emits pure schema-stable JSON with zero ANSI escapes even on a TTY with FORCE_COLOR and --color", async () => {
+    const esc = "\u001b[";
+    const cases = [
+      { label: "benign", xdr: payment.xdr, kind: "transaction" },
+      { label: "hostile", xdr: takeover.xdr, kind: "transaction" },
+      { label: "auth_entry", xdr: fixture("auth_entry/benign", "credential_address").xdr, kind: "auth_entry" },
+      { label: "unanalyzable", xdr: "////////////////", kind: "transaction" },
+    ] as const;
+
+    for (const c of cases) {
+      const r = await run(["check", "--json", "--color", "--as-of", AS_OF, c.xdr], {
+        stdoutIsTTY: true,
+        env: { FORCE_COLOR: "1" },
+      });
+      expect(r.err, `${c.label} leaked stderr`).toBe("");
+      expect(r.out, `${c.label} leaked ANSI escape`).not.toContain(esc);
+      expect(r.out, `${c.label} leaked human banner`).not.toContain("SoroSentinel check");
+
+      const doc = JSON.parse(r.out) as Record<string, unknown>;
+      expect(Object.keys(doc)).toEqual([
+        "schema",
+        "version",
+        "exitCode",
+        "kind",
+        "input",
+        "network",
+        "asOf",
+        "rpc",
+        "result",
+        "addressBook",
+      ]);
+      expect(doc["schema"]).toBe("sorosentinel.cli.check/1");
+      expect(doc["exitCode"]).toBe(r.code);
+      expect(doc["kind"]).toBe(c.kind);
+      expect(doc["asOf"]).toBe(new Date(AS_OF).toISOString());
+      expect(typeof doc["result"]).toBe("object");
+      expect(doc["result"]).not.toBeNull();
+    }
+  });
+
+  it("writes non-json errors and interactive prompts to stderr only", async () => {
+    const esc = "\u001b[";
+    const badOpt = await run(["check", "--bogus"], { stdoutIsTTY: true, env: { FORCE_COLOR: "1" } });
+    expect(badOpt.code).toBe(EXIT.usage);
+    expect(badOpt.out).toBe("");
+    expect(badOpt.err).toContain("Unknown option");
+    expect(badOpt.err).not.toContain(esc);
+
+    const missingInput = await run(["check", "--json"], { stdoutIsTTY: true, stdinIsTTY: true });
+    expect(missingInput.code).toBe(EXIT.usage);
+    expect(missingInput.out).toBe("");
+    expect(missingInput.err).toContain("Nothing to check yet");
+    expect(missingInput.err).not.toContain(esc);
+
+    const pasted = await run(["check", "--json", "-", "-n", "testnet", "--as-of", AS_OF], {
+      stdin: payment.xdr,
+      stdinIsTTY: true,
+      stdoutIsTTY: true,
+      env: { FORCE_COLOR: "1" },
+    });
+    expect(pasted.err).toContain("Ctrl-D");
+    expect(pasted.out).not.toContain(esc);
+    expect(JSON.parse(pasted.out)).toMatchObject({ schema: "sorosentinel.cli.check/1", kind: "transaction" });
+  });
 });

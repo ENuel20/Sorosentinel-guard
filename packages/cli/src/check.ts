@@ -2,6 +2,7 @@ import {
   analyze,
   analyzeAsync,
   analyzeAuthEntry,
+  checkSnapshot,
   decodeEnvelope,
   type AnalysisResult,
   type AnalysisStatus,
@@ -17,7 +18,7 @@ import { addressesOf, checkBook, type AddressBookReport, type BookEntry } from "
 import { probeNetwork } from "./endpoint.ts";
 import { classify, identifyOtherXdr, type Classified } from "./input.ts";
 import { networkName, resolveNetwork, type NetworkSource } from "./network.ts";
-import { FINDING_DESCRIPTION, NOT_CHECKED_DESCRIPTION, T } from "./text.ts";
+import { FINDING_DESCRIPTION, NOT_CHECKED_DESCRIPTION, SNAPSHOT_HINT, SNAPSHOT_LABEL, T } from "./text.ts";
 
 /**
  * The analysis path shared by `sorosentinel check` and the MCP server. It takes
@@ -78,6 +79,8 @@ export interface CheckSnapshot {
   pins: Readonly<Record<string, Uint8Array>>;
   minVersion: number | undefined;
   maxAge: number;
+  /** True when fetched via `--snapshot-url`: non-stale verification failures exit 5 instead of falling back. */
+  strict?: boolean;
 }
 
 export interface CheckBook {
@@ -138,6 +141,26 @@ export async function runCheck(req: CheckRequest): Promise<CheckRun> {
 
   const ctx: AnalyzeContext = { networkPassphrase: network.passphrase, asOf: req.asOf };
   if (req.snapshot !== null) {
+    if (req.snapshot.strict === true) {
+      const net = networkName(network.passphrase);
+      if (net === "public" || net === "testnet") {
+        const verified = checkSnapshot(req.snapshot.data, {
+          pinnedKeys: req.snapshot.pins,
+          network: net,
+          asOf: req.asOf,
+          maxAgeSeconds: req.snapshot.maxAge,
+          declaredLength: req.snapshot.bytes,
+          ...(req.snapshot.minVersion === undefined ? {} : { minVersion: req.snapshot.minVersion }),
+        });
+        if (!verified.ok && verified.reason !== "stale") {
+          throw new CliError(
+            EXIT.config,
+            "snapshot_rejected",
+            T.snapshotRejected(SNAPSHOT_LABEL[verified.reason], SNAPSHOT_HINT[verified.reason] ?? null),
+          );
+        }
+      }
+    }
     ctx.snapshot = {
       data: req.snapshot.data,
       declaredLength: req.snapshot.bytes,
