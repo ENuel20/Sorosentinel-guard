@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { containsSecretSeed } from "@sorosentinel/cli";
 
-import type { ServerConfig } from "../src/config.ts";
+import { parseEndpoint, resolveEndpoints, type ServerConfig } from "../src/config.ts";
 import { createServer } from "../src/server.ts";
 
 const AS_OF = "2026-10-27T00:01:00Z";
@@ -362,6 +362,45 @@ describe("check_auth_entry", () => {
 
   it("requires xdr", async () => {
     expect(errorDoc(await checkAuthEntry({})).error.code).toBe("invalid_params");
+  });
+});
+
+describe("endpoint config validation", () => {
+  it("accepts HTTPS endpoints and displays only the origin", () => {
+    const rpc = parseEndpoint("--rpc", "https://rpc.example.com/path?token=secret");
+    expect(rpc).toEqual({
+      url: "https://rpc.example.com/path?token=secret",
+      display: "https://rpc.example.com",
+    });
+    expect(rpc?.display).not.toContain("secret");
+    expect(parseEndpoint("--intel", "https://intel.example.com/api")).toEqual({
+      url: "https://intel.example.com/api",
+      display: "https://intel.example.com",
+    });
+  });
+
+  it("rejects remote http:// RPC and Intel URLs loudly", () => {
+    expect(() => parseEndpoint("--rpc", "http://rpc.example.com")).toThrow(/--rpc must be an https URL/);
+    expect(() => parseEndpoint("--intel", "http://intel.example.com")).toThrow(/--intel must be an https URL/);
+    expect(() => resolveEndpoints({ rpc: "http://10.0.0.5:8000", intel: undefined })).toThrow(/--rpc/);
+    expect(() => resolveEndpoints({ rpc: "https://rpc.example.com", intel: "http://intel.example.com" })).toThrow(/--intel/);
+    expect(() => parseEndpoint("--rpc", "ftp://rpc.example.com")).toThrow(/--rpc must be an https URL/);
+  });
+
+  it("allows http only for loopback hosts", () => {
+    expect(parseEndpoint("--rpc", "http://localhost:8000")?.url).toBe("http://localhost:8000/");
+    expect(parseEndpoint("--rpc", "http://127.0.0.1:8000")?.display).toBe("http://127.0.0.1:8000");
+    expect(parseEndpoint("--rpc", "http://[::1]:8000")?.display).toBe("http://[::1]:8000");
+    expect(() => parseEndpoint("--rpc", "http://localhost.example.com")).toThrow(/--rpc must be an https URL/);
+  });
+
+  it("starts offline cleanly when endpoints are omitted or blank", () => {
+    expect(resolveEndpoints({})).toEqual({ rpc: null, intel: null });
+    expect(resolveEndpoints({ rpc: "", intel: "   " })).toEqual({ rpc: null, intel: null });
+    const offlineCfg: ServerConfig = { ...cfg, ...resolveEndpoints({}) };
+    expect(offlineCfg.rpc).toBeNull();
+    expect(offlineCfg.intel).toBeNull();
+    expect(createServer(offlineCfg)).toBeDefined();
   });
 });
 
