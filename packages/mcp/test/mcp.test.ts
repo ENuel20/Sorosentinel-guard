@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
+import { MAX_ENVELOPE_BASE64_LENGTH } from "@sorosentinel/guard-core";
 import { containsSecretSeed } from "@sorosentinel/cli";
 
 import type { ServerConfig } from "../src/config.ts";
@@ -283,10 +284,28 @@ describe("check_transaction", () => {
     expect(errorDoc(reply).error.code).toBe("invalid_params");
   });
 
-  it("reports oversized input as too_large", async () => {
-    const doc = errorDoc(await checkTransaction({ xdr: "A".repeat(1_100_000) }));
-    expect(doc.error.code).toBe("too_large");
+  it("reports oversized input as too_large and keeps serving", async () => {
+    const server = createServer(cfg);
+    const oversized = "A".repeat(MAX_ENVELOPE_BASE64_LENGTH + 1);
+    const reply = await call(server, request(1, "tools/call", { name: "check_transaction", arguments: { xdr: oversized } }));
+    const doc = errorDoc(reply);
+    expect(doc.schema).toBe("sorosentinel.cli.error/1");
     expect(doc.exitCode).toBe(2);
+    expect(doc.error.code).toBe("too_large");
+    expect(doc.error.message).toContain(String(MAX_ENVELOPE_BASE64_LENGTH + 1));
+    expect(toolText(reply)).not.toContain(oversized);
+    // The server stays alive and answers the next request after refusing the oversized one.
+    expect((await call(server, request(2, "ping")))?.result).toEqual({});
+  });
+
+  it("bounds oversized auth-entry XDR arguments the same way", async () => {
+    const oversized = "A".repeat(MAX_ENVELOPE_BASE64_LENGTH + 1);
+    const reply = await checkAuthEntry({ xdr: oversized });
+    const doc = errorDoc(reply);
+    expect(doc.schema).toBe("sorosentinel.cli.error/1");
+    expect(doc.exitCode).toBe(2);
+    expect(doc.error.code).toBe("too_large");
+    expect(toolText(reply)).not.toContain(oversized);
   });
 
   it("treats a truncated envelope as unanalyzable, not a clean result", async () => {
